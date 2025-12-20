@@ -1,10 +1,32 @@
 # Security Agent
 
-An AI-powered agent that autonomously ingests, normalizes, deduplicates, and serves enterprise vulnerability and asset data from multiple security scanners.
+A hallucination-free AI agent that autonomously ingests, normalizes, deduplicates, and serves enterprise vulnerability and asset data from multiple security scanners.
+
+**"If we can't cite it, we don't serve it."**
 
 ## Problem Statement
 
 Enterprise security teams struggle with fragmented asset and vulnerability data across multiple scanning tools (Qualys, Tenable, etc.) and internal systems (CMDB). This agent consolidates data from these sources into a unified, trustworthy view and exposes it via a REST API for dashboards and automated workflows.
+
+## Hallucination-Free Design
+
+This agent implements a **hallucination-free architecture** based on [Cogent Security's principles](https://cogentsecurity.com/blog/building-hallucination-free-ai-agents):
+
+### Key Principles
+
+1. **Grounded in Your Data**: Every output value traces back to source data with citations
+2. **Context-Aware by Design**: Explicit configuration, not LLM inference
+3. **Guardrails That Stop Hallucinations**: Four-layer validation at every stage
+4. **Transparency**: Complete provenance for every decision
+
+### What This Means
+
+| Old Approach | Hallucination-Free Approach |
+|--------------|----------------------------|
+| LLM generates execution plan | Deterministic planner from config |
+| LLM writes merge explanations | Templates with source citations |
+| LLM infers field mappings | Explicit config or statistical matching |
+| LLM generates summaries | Templates with actual numbers |
 
 ## Quick Start
 
@@ -49,13 +71,14 @@ Once running, visit:
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                        Agent Core                                │
-│  ┌──────────────┐  ┌──────────────┐  ┌───────────────────────┐  │
-│  │   Planner    │  │   Executor   │  │   Reasoning Engine    │  │
-│  │  (LLM-based) │  │ (Tool calls) │  │  (Explanations/DQ)    │  │
-│  └──────────────┘  └──────────────┘  └───────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                   HALLUCINATION-FREE AGENT CORE                          │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌─────────────────────────┐│
+│  │  Deterministic   │  │   Provenance     │  │    Guardrails           ││
+│  │    Planner       │  │    Tracker       │  │  (4-Layer Validation)   ││
+│  │  (Config-based)  │  │  (Every value)   │  │                         ││
+│  └──────────────────┘  └──────────────────┘  └─────────────────────────┘│
+└─────────────────────────────────────────────────────────────────────────┘
                               │
         ┌─────────────────────┼─────────────────────┐
         ▼                     ▼                     ▼
@@ -63,10 +86,42 @@ Once running, visit:
 │  Ingestion    │    │  Processing   │    │   Serving     │
 │    Tools      │    │    Tools      │    │    Tools      │
 ├───────────────┤    ├───────────────┤    ├───────────────┤
-│ • FileReader  │    │ • Normalizer  │    │ • APIServer   │
-│ • DBLoader    │    │ • Merger      │    │ • Summarizer  │
-│               │    │ • Scorer      │    │ • DQReporter  │
+│ • FileReader  │    │ • Normalizer  │    │ • Summarizer  │
+│ • DBLoader    │    │ • Merger      │    │ • DQReporter  │
+│ • Guardrails  │    │ • Scorer      │    │ • APIServer   │
 └───────────────┘    └───────────────┘    └───────────────┘
+```
+
+### Four-Layer Guardrails
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Layer 1: INPUT SANITIZATION                                  │
+│ - Schema validation against expected formats                │
+│ - Reject malformed/suspicious data                          │
+│ - Normalize encodings and formats                           │
+└─────────────────────────────────────────────────────────────┘
+                            ↓
+┌─────────────────────────────────────────────────────────────┐
+│ Layer 2: RELEVANCE FILTER                                    │
+│ - Only process data matching known schemas                  │
+│ - Flag unexpected fields for manual review                  │
+│ - Require explicit mapping config for new sources           │
+└─────────────────────────────────────────────────────────────┘
+                            ↓
+┌─────────────────────────────────────────────────────────────┐
+│ Layer 3: SOURCE VALIDATION                                   │
+│ - Cross-check facts against internal systems                │
+│ - Verify CVEs exist in NVD/vendor feeds                     │
+│ - Confirm asset IDs resolve in CMDB                         │
+└─────────────────────────────────────────────────────────────┘
+                            ↓
+┌─────────────────────────────────────────────────────────────┐
+│ Layer 4: OUTPUT REVIEW                                       │
+│ - Every output field has provenance                         │
+│ - Confidence scores based on data, not LLM                  │
+│ - "If we can't cite it, we don't serve it"                  │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ## Key Features
@@ -77,27 +132,62 @@ Once running, visit:
 - **Qualys Vulnerabilities** (CSV): Findings with severity 1-5
 - **Tenable Vulnerabilities** (CSV): Findings with CVSS/VPR scores
 
-### 2. Intelligent Normalization
-- Transforms source-specific schemas to unified models
-- Configurable field mappings (see `config/agent_manifest.yaml`)
-- Detects data quality issues during transformation
+### 2. Provenance Tracking
 
-### 3. Conflict Resolution with Explainability
-- **Precedence Rules**: CMDB wins for organizational data, scanners for technical data
-- **Merge Confidence**: Scores based on source agreement (0-1)
-- **Audit Trail**: Every merge decision logged with reasoning
+Every field in every record tracks its source:
 
 ```python
-# Example merge decision
+# Example provenance for a merged field
 {
   "field": "owner_email",
-  "chosen_value": "alice@acme.com",
-  "source_values": {"qualys": "scanner@acme.com", "cmdb": "alice@acme.com"},
-  "reasoning": "CMDB is authoritative for ownership records"
+  "current_value": "alice@acme.com",
+  "original_citation": {
+    "source_type": "database",
+    "source_name": "cmdb_assets",
+    "record_id": "uuid-123",
+    "field_name": "owner_email"
+  },
+  "transformation": "merged",
+  "confidence": 0.95,
+  "competing_values": {
+    "cmdb": "alice@acme.com",
+    "qualys": "scanner@acme.com"
+  }
 }
 ```
 
-### 4. Severity Normalization
+### 3. Grounded Explanations
+
+Merge decisions use templates with actual data citations (not LLM-generated text):
+
+```
+Field 'owner_email' set to 'alice@acme.com' from cmdb.
+
+Source values:
+  - cmdb: alice@acme.com (CHOSEN)
+  - qualys: scanner@acme.com
+
+Rule: CMDB is authoritative for ownership records
+Policy: config/agent_manifest.yaml:merge_rules.assets.owner_email
+Confidence: 95%
+
+This decision is deterministic and reproducible.
+```
+
+### 4. Statistical Baseline Inference
+
+Missing values are inferred from data patterns (not LLM guessing):
+
+```python
+# Learn patterns from existing data
+inference.learn_patterns(assets)
+
+# Infer business unit from hostname prefix pattern
+# "web-04.acme.local" → "ENG" (75% confidence based on data)
+inferred_bu, provenance = inference.infer_business_unit("web-04.acme.local")
+```
+
+### 5. Severity Normalization
 
 | Source | Input | Unified (1-5) |
 |--------|-------|---------------|
@@ -107,17 +197,26 @@ Once running, visit:
 | Tenable CVSS 4.0-6.9 | → | 3 (Medium) |
 | Tenable CVSS 0.1-3.9 | → | 2 (Low) |
 
-### 5. Executive Summaries
-Top 10 unresolved vulnerabilities per business unit, sorted by:
-1. Severity (descending)
-2. Recency (most recent first)
-3. Asset criticality (high-value targets first)
+### 6. Executive Summaries
 
-### 6. Data Quality Metrics
-- Missing field percentages
-- Merge confidence distribution
-- Stale asset detection
-- Issue tracking by type
+Template-based summaries with actual verified numbers:
+
+```
+Security Vulnerability Summary
+Generated: 2024-01-15T10:30:00Z
+
+Overview:
+- Total assets monitored: 100
+- Active assets (seen in last 30 days): 95
+- Total vulnerabilities tracked: 250
+- Open vulnerabilities requiring attention: 180
+
+Critical Findings:
+- Critical severity: 15
+- High severity: 45
+
+All figures derived from source data. Use /api/v1/provenance for citations.
+```
 
 ## API Endpoints
 
@@ -132,6 +231,7 @@ Top 10 unresolved vulnerabilities per business unit, sorted by:
 | GET | `/api/v1/alerts` | BUs exceeding thresholds |
 | GET | `/api/v1/dq-metrics` | Data quality dashboard |
 | GET | `/api/v1/traces/{run_id}` | Pipeline execution trace |
+| GET | `/api/v1/provenance/{entity}/{id}/{field}` | Provenance for any field |
 | POST | `/api/v1/run` | Trigger new pipeline run |
 
 ### Example Responses
@@ -156,15 +256,29 @@ Top 10 unresolved vulnerabilities per business unit, sorted by:
 }
 ```
 
-**GET /api/v1/dq-metrics**
+**GET /api/v1/provenance/asset/{id}/owner_email**
 ```json
 {
-  "total_assets": 8,
-  "active_assets": 7,
-  "pct_assets_missing_owner": 0.0,
-  "total_vulnerabilities": 10,
-  "open_vulnerabilities": 8,
-  "pct_high_confidence": 85.0
+  "entity_type": "asset",
+  "entity_id": "uuid-123",
+  "field": "owner_email",
+  "current_value": "alice@acme.com",
+  "provenance": {
+    "source": "cmdb_assets",
+    "source_id": "uuid-123",
+    "original_field": "owner_email",
+    "original_value": "alice@acme.com",
+    "transformation": "direct",
+    "confidence": 1.0
+  },
+  "competing_values": [
+    {
+      "source": "assets_qualys.csv",
+      "row": 1,
+      "value": "scanner@acme.com",
+      "reason_not_chosen": "CMDB takes precedence"
+    }
+  ]
 }
 ```
 
@@ -174,7 +288,7 @@ Top 10 unresolved vulnerabilities per business unit, sorted by:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `ANTHROPIC_API_KEY` | API key for Claude (optional, enables LLM features) | None |
+| `ANTHROPIC_API_KEY` | API key for Claude (optional, post-hoc only) | None |
 | `LOG_LEVEL` | Logging verbosity | INFO |
 
 ### Agent Manifest
@@ -201,8 +315,11 @@ pytest
 # Run with coverage
 pytest --cov=. --cov-report=html
 
-# Run specific test file
-pytest tests/test_merger.py -v
+# Run specific test files
+pytest tests/test_provenance.py -v  # Provenance tracking tests
+pytest tests/test_guardrails.py -v  # Guardrail validation tests
+pytest tests/test_grounded.py -v    # Grounded execution tests
+pytest tests/test_agent.py -v       # Integration tests
 
 # Using Docker
 docker-compose run --rm tests
@@ -212,9 +329,12 @@ docker-compose run --rm tests
 
 ```
 sandbox-security-agent/
-├── agent/                 # Agent core
+├── agent/                 # Agent core (hallucination-free)
 │   ├── orchestrator.py    # Main pipeline coordinator
-│   └── llm.py             # Claude API integration
+│   ├── provenance.py      # Provenance tracking system
+│   ├── guardrails.py      # Four-layer validation
+│   ├── grounded.py        # Deterministic planner, templates, inference
+│   └── llm.py             # Optional LLM (post-hoc only)
 ├── tools/                 # Agent tools
 │   ├── file_reader.py     # CSV ingestion
 │   ├── db_loader.py       # SQLite operations
@@ -233,6 +353,11 @@ sandbox-security-agent/
 │   └── agent_manifest.yaml # Agent configuration
 ├── data/                  # Seed data files
 ├── tests/                 # Test suite
+│   ├── test_provenance.py # Provenance tracking tests
+│   ├── test_guardrails.py # Guardrail validation tests
+│   ├── test_grounded.py   # Grounded execution tests
+│   └── ...
+├── REDESIGN.md            # Detailed architecture documentation
 ├── run.py                 # CLI entry point
 ├── Dockerfile
 └── docker-compose.yaml
@@ -240,25 +365,45 @@ sandbox-security-agent/
 
 ## Design Decisions & Trade-offs
 
-### Why Deterministic Core + Optional LLM?
+### Why Hallucination-Free?
 
-**Decision**: The pipeline uses deterministic rules for data processing, with LLM integration for planning and explanations.
+**Decision**: Remove LLM from the critical data processing path.
 
 **Rationale**:
 - Security data requires reproducible, auditable outcomes
-- LLMs introduce non-determinism that's hard to audit at scale
-- Deterministic rules are faster and don't incur API costs
-- LLM adds value for edge case reasoning and human-readable explanations
+- LLMs can hallucinate facts, invent CVEs, or fabricate statistics
+- Deterministic rules are faster, cheaper, and fully auditable
+- Every output can be traced to source data with citations
 
-### Why SQLite?
+### Why Provenance Tracking?
 
-**Decision**: Use SQLite instead of PostgreSQL or a cloud database.
+**Decision**: Every field tracks its source and transformation history.
 
 **Rationale**:
-- Zero configuration for evaluation
-- Single file, easy to inspect and debug
-- Sufficient for the data volumes in this exercise
-- **Production upgrade path**: Swap to PostgreSQL with minimal changes (SQLAlchemy abstraction)
+- Enables "if we can't cite it, we don't serve it" principle
+- Supports audit requirements for security compliance
+- Allows confidence scoring based on data agreement
+- Makes decisions explainable and reproducible
+
+### Why Four-Layer Guardrails?
+
+**Decision**: Validate data at input, relevance, source, and output stages.
+
+**Rationale**:
+- Defense in depth catches issues at multiple points
+- Input validation prevents garbage in
+- Source validation catches fabricated references
+- Output validation ensures every served value is grounded
+
+### Why Statistical Inference (Not LLM)?
+
+**Decision**: Infer missing values from data patterns, not LLM guessing.
+
+**Rationale**:
+- Deterministic results based on actual data distribution
+- Confidence scores reflect real data agreement
+- No risk of plausible-sounding but wrong guesses
+- Fully auditable inference method
 
 ### Why MAX for Severity Conflicts?
 
@@ -267,7 +412,7 @@ sandbox-security-agent/
 **Rationale**:
 - Conservative approach for security (assume worst case)
 - If one scanner rates higher, there may be information the other lacks
-- Easy to explain to stakeholders: "we take the most severe rating"
+- Easy to explain: "we take the most severe rating"
 
 ### Why CMDB Wins for Organizational Data?
 
@@ -278,16 +423,21 @@ sandbox-security-agent/
 - Scanners may detect outdated or incorrect ownership
 - CMDB updates go through change management processes
 
-## What I'd Do With Another Week
+## Optional LLM Integration
 
-1. **LLM-Assisted Field Mapping**: Let the agent propose mappings for new data sources automatically
-2. **Human-in-the-Loop**: Review queue for low-confidence merges requiring manual approval
-3. **Incremental Processing**: Track file checksums, only reprocess changed data
-4. **CVE Enrichment**: Fetch EPSS scores and known exploit data from external APIs
-5. **Observability Dashboard**: Grafana integration for DQ metrics over time
-6. **Webhook Notifications**: Alert on threshold violations via Slack/Teams
-7. **Role-Based Access**: Restrict API access by business unit
-8. **Historical Trending**: Track vulnerability counts over time for trend analysis
+LLM can be used for **post-hoc, non-critical** tasks:
+
+```python
+# LLM can SUMMARIZE verified data, but can't DECIDE anything
+narrative = llm.summarize(
+    template="Summarize these verified facts: {facts}",
+    facts=verified_metrics,  # Only grounded data
+    constraints=["Don't add information not in the facts"],
+)
+# Clearly labeled as AI-generated
+response.ai_narrative = narrative
+response.ai_narrative_disclaimer = "AI-generated summary of verified data"
+```
 
 ## License
 
