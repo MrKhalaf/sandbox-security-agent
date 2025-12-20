@@ -1,0 +1,44 @@
+# Docker Compose configuration for the Security Agent
+#
+# Usage:
+#   docker compose up --build       # Build and run
+#   docker compose up -d            # Run in background
+#   docker compose logs -f          # View logs
+#   docker compose down             # Stop and remove
+#
+# The agent runs the pipeline on startup, then serves the API.
+# Data persists in the ./data volume mount.
+
+services:
+  security-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount data directory for persistence
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/api/v1/health').raise_for_status()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Optional: Run just the pipeline without serving
+  # Useful for scheduled batch runs
+  pipeline-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    command: ["python", "-m", "src.agent.cli", "run"]
+    profiles:
+      - batch  # Only starts with: docker compose --profile batch up pipeline-runner
