@@ -1,0 +1,249 @@
+# Security Agent Manifest
+# This file declares the agent's tools, configurations, and policies
+
+agent:
+  name: security-vuln-agent
+  version: "1.0.0"
+  description: >
+    AI-powered agent for normalizing, merging, and serving
+    enterprise vulnerability and asset data from multiple sources.
+
+# Tool definitions
+tools:
+  file_reader:
+    description: Reads CSV files and returns structured row data
+    inputs:
+      path: {type: string, required: true}
+      encoding: {type: string, default: "utf-8"}
+    outputs:
+      data: list[dict]
+      columns: list[string]
+      row_count: integer
+    rate_limit: null  # No limit for file operations
+    timeout_ms: 30000
+
+  db_loader:
+    description: Loads data from SQLite database tables
+    inputs:
+      db_path: {type: string, required: true}
+      table: {type: string, required: false}
+      query: {type: string, required: false}
+      init_script: {type: string, required: false}
+    outputs:
+      data: list[dict]
+      row_count: integer
+    rate_limit: null
+    timeout_ms: 60000
+
+  db_writer:
+    description: Writes data to SQLite database with upsert support
+    inputs:
+      db_path: {type: string, required: true}
+      table: {type: string, required: true}
+      data: {type: list, required: true}
+      primary_key: {type: string, default: "id"}
+    outputs:
+      rows_affected: integer
+    rate_limit: null
+    timeout_ms: 60000
+
+  normalizer:
+    description: Transforms source data into unified Asset/Vulnerability models
+    inputs:
+      data: {type: list, required: true}
+      source_type: {type: string, required: true, enum: [qualys_asset, cmdb_asset, qualys_vuln, tenable_vuln]}
+      asset_lookup: {type: dict, required: false}
+    outputs:
+      normalized: list[model]
+      issues: list[DataQualityIssue]
+    rate_limit: null
+    timeout_ms: 120000
+
+  merger:
+    description: Merges and deduplicates records from multiple sources
+    inputs:
+      records: {type: dict, required: true}  # source -> list[records]
+      entity_type: {type: string, required: true, enum: [asset, vulnerability]}
+      generate_explanations: {type: boolean, default: true}
+    outputs:
+      merged: list[model]
+      decisions: list[MergeDecision]
+      issues: list[DataQualityIssue]
+    rate_limit: null
+    timeout_ms: 300000
+
+  scorer:
+    description: Computes derived fields like criticality scores and activity status
+    inputs:
+      assets: {type: list, required: false}
+      vulnerabilities: {type: list, required: false}
+      reference_date: {type: datetime, required: false}
+    outputs:
+      assets: list[Asset]
+      vulnerabilities: list[Vulnerability]
+    rate_limit: null
+    timeout_ms: 60000
+
+  summarizer:
+    description: Generates Top N vulnerability summaries per business unit
+    inputs:
+      assets: {type: list, required: true}
+      vulnerabilities: {type: list, required: true}
+      top_n: {type: integer, default: 10}
+    outputs:
+      summaries: dict[str, BusinessUnitSummary]
+      all_business_units: list[str]
+    rate_limit: null
+    timeout_ms: 60000
+
+  dq_reporter:
+    description: Computes data quality metrics and detects issues
+    inputs:
+      assets: {type: list, required: true}
+      vulnerabilities: {type: list, required: true}
+      issues: {type: list, required: false}
+    outputs:
+      metrics: DataQualityMetrics
+      new_issues: list[DataQualityIssue]
+    rate_limit: null
+    timeout_ms: 60000
+
+# Data source configurations
+data_sources:
+  qualys_assets:
+    type: csv
+    path: data/assets_qualys.csv
+    schema:
+      qid: string
+      hostname: string
+      ip: string
+      last_seen: datetime
+      os: string
+      owner: string
+
+  cmdb_assets:
+    type: sqlite
+    table: cmdb_assets
+    schema:
+      asset_id: uuid
+      fqdn: string
+      business_unit: string
+      owner_email: string
+      created_at: datetime
+
+  qualys_vulns:
+    type: csv
+    path: data/vulns_qualys.csv
+    schema:
+      scanner_vuln_id: string
+      hostname: string
+      ip: string
+      cve: string
+      severity: integer
+      detected_at: datetime
+      resolved_at: datetime
+
+  tenable_vulns:
+    type: csv
+    path: data/vulns_tenable.csv
+    schema:
+      plugin_id: string
+      asset_fqdn: string
+      asset_ip: string
+      cve: string
+      cvss: float
+      vpr: float
+      first_seen: datetime
+      last_seen: datetime
+      status: string
+
+# Merge precedence rules
+merge_rules:
+  assets:
+    business_unit:
+      precedence: [cmdb]
+      reason: "CMDB is authoritative for organizational structure"
+    owner_email:
+      precedence: [cmdb, qualys]
+      reason: "CMDB for ownership, Qualys as fallback"
+    os:
+      precedence: [qualys]
+      reason: "Scanner has technical system details"
+    ip_address:
+      precedence: [qualys]
+      reason: "Scanner has live network data"
+    last_seen:
+      strategy: latest
+      reason: "Most recent observation from any source"
+    created_at:
+      precedence: [cmdb]
+      reason: "Asset lifecycle tracked in CMDB"
+
+  vulnerabilities:
+    severity:
+      strategy: max
+      reason: "Conservative approach - highest severity wins"
+    cvss:
+      precedence: [tenable]
+      reason: "Tenable provides CVSS scores"
+    vpr:
+      precedence: [tenable]
+      reason: "Tenable's Vulnerability Priority Rating"
+    first_seen:
+      strategy: earliest
+      reason: "First detection across any scanner"
+    last_seen:
+      strategy: latest
+      reason: "Most recent observation"
+    status:
+      strategy: resolved_wins
+      reason: "Trust remediation confirmations"
+
+# Derived field formulas
+derived_fields:
+  is_active:
+    formula: "last_seen >= now - 30 days"
+    description: "Asset has been seen in the last 30 days"
+
+  age_days:
+    formula: "now - created_at"
+    description: "Days since asset was first registered"
+
+  criticality_score:
+    formula: |
+      base = 50
+      + bu_weight(business_unit)  # FIN=30, PLATFORM=25, ENG=20, HR=15, SALES=10
+      + (10 if is_active else 0)
+      + (10 if age_days > 365 else 5 if age_days > 180 else 0)
+    description: "Asset criticality on 0-100 scale"
+
+# Policies
+policies:
+  retry:
+    max_attempts: 3
+    backoff_ms: [1000, 2000, 5000]
+
+  timeout:
+    default_ms: 60000
+    max_ms: 600000
+
+  idempotency:
+    enabled: true
+    strategy: "upsert"
+
+  logging:
+    level: INFO
+    trace_decisions: true
+    trace_merges: true
+
+# LLM configuration
+llm:
+  provider: anthropic
+  model: claude-sonnet-4-20250514
+  max_tokens: 1024
+  temperature: 0.3
+  use_for:
+    - planning
+    - merge_explanations
+    - field_mapping_inference
+    - summary_narratives
