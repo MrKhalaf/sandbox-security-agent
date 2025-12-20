@@ -1,0 +1,59 @@
+# Docker Compose configuration for Security Agent
+# Includes the main application and optional observability tools
+
+version: '3.8'
+
+services:
+  # Main Security Agent API
+  security-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount data directory for persistence
+      - ./data:/app/data
+      # Optional: Mount for live development
+      # - .:/app
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+
+  # Pipeline runner (one-off execution)
+  pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ./data:/app/data
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    command: ["python", "run.py"]
+    profiles:
+      - pipeline  # Only run when explicitly requested
+
+  # Test runner
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ./data:/app/data
+      - ./tests:/app/tests
+    command: ["pytest", "-v", "--tb=short"]
+    profiles:
+      - test  # Only run when explicitly requested
+
+# Named volumes for data persistence
+volumes:
+  agent-data:
+    driver: local
