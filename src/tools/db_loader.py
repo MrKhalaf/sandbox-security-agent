@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import text
 
 from src.tools.base import BaseTool, ToolResult
-from src.utils.database import get_engine, DEFAULT_DB_PATH
+from src.utils.database import get_engine
 
 
 class DBLoaderTool(BaseTool):
@@ -61,7 +61,7 @@ class DBLoaderTool(BaseTool):
                     execution_time_ms=(time.time() - start_time) * 1000,
                 )
 
-            engine = get_engine(db_path or DEFAULT_DB_PATH)
+            engine = get_engine(db_path)
 
             if query:
                 sql = query

@@ -12,6 +12,12 @@ from src.api.main import app
 from src.utils.database import get_engine, init_database, daily_summaries, normalized_assets, normalized_vulns, to_json
 
 
+@pytest.fixture(autouse=True)
+def setup_database():
+    """Initialize database before each test."""
+    init_database()
+
+
 @pytest.fixture
 def client():
     """Create test client."""

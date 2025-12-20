@@ -13,7 +13,6 @@ from sqlalchemy import text
 from src.tools.base import BaseTool, ToolResult
 from src.utils.database import (
     get_engine,
-    DEFAULT_DB_PATH,
     normalized_assets,
     normalized_vulns,
     merge_decisions,
@@ -76,7 +75,7 @@ class DBWriterTool(BaseTool):
                     execution_time_ms=(time.time() - start_time) * 1000,
                 )
 
-            engine = get_engine(db_path or DEFAULT_DB_PATH)
+            engine = get_engine(db_path)
 
             # Get the table object
             table = self._get_table(table_name)

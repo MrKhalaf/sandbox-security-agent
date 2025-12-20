@@ -25,6 +25,7 @@ from sqlalchemy import (
     Text,
     create_engine,
     event,
+    text,
 )
 from sqlalchemy.engine import Engine
 
@@ -199,9 +200,11 @@ def seed_cmdb(db_path: Path | str | None = None) -> None:
         sql = seed_file.read_text()
         # SQLite requires executing statements one at a time
         for statement in sql.split(";"):
-            statement = statement.strip()
-            if statement:
-                conn.execute(statement)
+            # Remove comment lines from the statement
+            lines = [l for l in statement.split("\n") if not l.strip().startswith("--")]
+            clean_statement = "\n".join(lines).strip()
+            if clean_statement:
+                conn.execute(text(clean_statement))
         conn.commit()
 
 
