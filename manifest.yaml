@@ -1,0 +1,263 @@
+# Agent Manifest
+# Defines the tools, configurations, and policies for the Security Agent
+# This declarative config allows the agent to be extended without code changes
+
+agent:
+  name: "SecurityVulnerabilityAgent"
+  version: "1.0.0"
+  description: "Autonomous agent for normalizing and consolidating vulnerability data"
+
+# Tool definitions - each tool has a contract the agent can invoke
+tools:
+  file_reader:
+    description: "Reads CSV files and returns structured data"
+    inputs:
+      - name: file_path
+        type: string
+        required: true
+      - name: file_type
+        type: string
+        enum: [csv, json]
+        default: csv
+    outputs:
+      - name: records
+        type: list[dict]
+      - name: row_count
+        type: integer
+
+  db_loader:
+    description: "Loads data from SQLite database tables"
+    inputs:
+      - name: table_name
+        type: string
+        required: true
+      - name: query
+        type: string
+        required: false
+    outputs:
+      - name: records
+        type: list[dict]
+      - name: row_count
+        type: integer
+
+  normalizer:
+    description: "Maps source-specific fields to unified schema"
+    inputs:
+      - name: records
+        type: list[dict]
+        required: true
+      - name: source_type
+        type: string
+        enum: [qualys_asset, cmdb_asset, qualys_vuln, tenable_vuln]
+        required: true
+    outputs:
+      - name: normalized_records
+        type: list[dict]
+      - name: dq_issues
+        type: list[dict]
+
+  deduplicator:
+    description: "Identifies duplicate records across sources"
+    inputs:
+      - name: records
+        type: list[dict]
+        required: true
+      - name: match_keys
+        type: list[string]
+        required: true
+    outputs:
+      - name: unique_records
+        type: list[dict]
+      - name: duplicate_groups
+        type: list[list[dict]]
+
+  merger:
+    description: "Merges duplicate records with conflict resolution"
+    inputs:
+      - name: duplicate_groups
+        type: list[list[dict]]
+        required: true
+    outputs:
+      - name: merged_records
+        type: list[dict]
+      - name: merge_decisions
+        type: list[dict]
+      - name: confidence_scores
+        type: list[float]
+
+  summarizer:
+    description: "Produces Top N vulnerabilities per business unit"
+    inputs:
+      - name: vulnerabilities
+        type: list[dict]
+        required: true
+      - name: top_n
+        type: integer
+        default: 10
+    outputs:
+      - name: summaries
+        type: dict[string, list[dict]]
+      - name: total_by_bu
+        type: dict[string, integer]
+
+  db_writer:
+    description: "Persists normalized data to SQLite"
+    inputs:
+      - name: table_name
+        type: string
+        required: true
+      - name: records
+        type: list[dict]
+        required: true
+      - name: mode
+        type: string
+        enum: [append, replace]
+        default: replace
+    outputs:
+      - name: rows_written
+        type: integer
+
+# Data source configurations
+sources:
+  qualys_assets:
+    type: csv
+    path: "data/assets_qualys.csv"
+    schema: qualys_asset
+
+  cmdb_assets:
+    type: sqlite
+    table: "cmdb_assets"
+    schema: cmdb_asset
+
+  qualys_vulns:
+    type: csv
+    path: "data/vulns_qualys.csv"
+    schema: qualys_vuln
+
+  tenable_vulns:
+    type: csv
+    path: "data/vulns_tenable.csv"
+    schema: tenable_vuln
+
+# Field mappings from source schemas to unified schema
+# This is where "learning" can happen - mappings can be updated based on examples
+mappings:
+  qualys_asset:
+    qid: source_id
+    hostname: fqdn
+    ip: ip_address
+    last_seen: last_seen
+    os: operating_system
+    owner: owner_email
+
+  cmdb_asset:
+    asset_id: source_id
+    fqdn: fqdn
+    business_unit: business_unit
+    owner_email: owner_email
+    created_at: created_at
+
+  qualys_vuln:
+    scanner_vuln_id: source_vuln_id
+    hostname: asset_fqdn
+    ip: asset_ip
+    cve: cve_id
+    severity: severity_raw  # 1-5 scale
+    detected_at: first_seen
+    resolved_at: resolved_at
+
+  tenable_vuln:
+    plugin_id: source_vuln_id
+    asset_fqdn: asset_fqdn
+    asset_ip: asset_ip
+    cve: cve_id
+    cvss: cvss_score
+    vpr: vpr_score
+    first_seen: first_seen
+    last_seen: last_seen
+    status: status_raw
+
+# Derivation rules for computed fields
+derivations:
+  asset:
+    is_active:
+      formula: "(now - last_seen).days <= 30"
+      description: "Asset seen within last 30 days"
+    age_days:
+      formula: "(now - created_at).days"
+      description: "Days since asset was created"
+    criticality_score:
+      formula: "business_unit_weight * recency_factor"
+      weights:
+        FIN: 1.0
+        ENG: 0.8
+        HR: 0.7
+        SALES: 0.6
+        PLATFORM: 0.5
+        default: 0.5
+
+  vulnerability:
+    unified_severity:
+      description: "Convert CVSS/raw severity to 1-5 scale"
+      rules:
+        - condition: "cvss >= 9.0"
+          value: 5
+        - condition: "cvss >= 7.0"
+          value: 4
+        - condition: "cvss >= 4.0"
+          value: 3
+        - condition: "cvss >= 0.1"
+          value: 2
+        - condition: "cvss == 0 or severity_raw == 1"
+          value: 1
+
+    status:
+      description: "Unified open/resolved status"
+      rules:
+        - condition: "status_raw == 'closed' or resolved_at is not null"
+          value: "resolved"
+        - condition: "default"
+          value: "open"
+
+# Merge conflict resolution policies
+merge_policies:
+  timestamps:
+    first_seen: "min"  # Take earliest
+    last_seen: "max"   # Take latest
+    resolved_at: "max" # Take latest resolution
+
+  severity:
+    strategy: "prefer_cvss"  # Use CVSS when available, fall back to raw
+
+  status:
+    strategy: "most_recent"  # Most recent timestamp wins
+
+# Confidence scoring weights
+confidence:
+  source_agreement: 0.3
+  fqdn_match: 0.3
+  ip_match: 0.2
+  data_completeness: 0.2
+
+# Operational policies
+policies:
+  retry:
+    max_attempts: 3
+    backoff_seconds: [1, 5, 15]
+
+  rate_limits:
+    api_requests_per_minute: 100
+
+  timeouts:
+    tool_execution_seconds: 30
+    pipeline_total_seconds: 300
+
+# Logging and observability
+observability:
+  log_level: "INFO"
+  emit_decision_traces: true
+  metrics:
+    - dq_missing_owner_percent
+    - dq_hostname_conflicts
+    - merge_confidence_avg
+    - vulns_by_severity
